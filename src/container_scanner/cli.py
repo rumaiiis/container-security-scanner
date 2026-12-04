@@ -248,6 +248,33 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         prog="container-scanner",
         description="Scan containers and Kubernetes manifests for security misconfigurations",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""\
+examples:
+  # Scan a single Dockerfile for security issues
+  container-scanner scan Dockerfile
+
+  # Scan a Kubernetes deployment manifest
+  container-scanner scan deploy/app-server.yaml
+
+  # Scan multiple files at once (Dockerfiles and K8s manifests)
+  container-scanner scan Dockerfile.web deploy/web.yaml deploy/worker.yaml
+
+  # Scan and write reports to a directory in all formats
+  container-scanner -o ./reports scan Dockerfile deploy/api.yaml
+
+  # Scan and output only JSON for CI pipeline integration
+  container-scanner --format json -o ./reports scan Dockerfile
+
+  # Scan a Docker image for misconfigurations
+  container-scanner image registry.test/app-server:v2.1.0
+
+  # Scan an image and save HTML report
+  container-scanner -o ./reports image registry.test/api-gateway:latest
+
+  # Generate a demo report with synthetic findings
+  container-scanner --demo
+""",
     )
     parser.add_argument(
         "-o", "--output", default=None, help="Output directory for reports"
