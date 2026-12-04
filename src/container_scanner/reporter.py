@@ -5,6 +5,11 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from container_scanner.charts import (
+    category_bar_svg,
+    compliance_gauge_svg,
+    severity_donut_svg,
+)
 from container_scanner.models import ScanResult, Severity
 
 _SEVERITY_COLORS = {
@@ -133,10 +138,49 @@ def render_html(results: list[ScanResult]) -> str:
             f"{table}</div>"
         )
 
+    # Build visualizations
+    donut = severity_donut_svg([
+        ("Critical", sev_counts.get(Severity.CRITICAL, 0), "#ff4444"),
+        ("High", sev_counts.get(Severity.HIGH, 0), "#ff8800"),
+        ("Medium", sev_counts.get(Severity.MEDIUM, 0), "#ffcc00"),
+        ("Low", sev_counts.get(Severity.LOW, 0), "#44aaff"),
+        ("Info", sev_counts.get(Severity.INFO, 0), "#888888"),
+    ])
+
+    cat_counts: dict[str, int] = {}
+    for f in all_findings:
+        cat = f.category.value if hasattr(f.category, "value") else str(f.category)
+        cat_counts[cat] = cat_counts.get(cat, 0) + 1
+    cat_colors = {"dockerfile": "#58a6ff", "kubernetes": "#a371f7", "image": "#3fb950"}
+    cat_bars = category_bar_svg([
+        (cat, count, cat_colors.get(cat.lower(), "#888"))
+        for cat, count in sorted(cat_counts.items(), key=lambda x: -x[1])
+    ])
+
+    total_checks = sum(len(r.findings) + max(1, r.risk_score // 10) for r in results)
+    passed_checks = total_checks - total
+    gauge = compliance_gauge_svg(passed_checks, total_checks)
+
+    viz_section = f"""
+<div style="display:flex;gap:16px;flex-wrap:wrap;margin:20px 0;align-items:flex-start">
+    <div style="background:#161b22;border:1px solid #30363d;border-radius:8px;padding:16px;text-align:center">
+        <div style="color:#8b949e;font-size:0.75rem;text-transform:uppercase;margin-bottom:8px">Severity Distribution</div>
+        {donut}
+    </div>
+    <div style="background:#161b22;border:1px solid #30363d;border-radius:8px;padding:16px">
+        <div style="color:#8b949e;font-size:0.75rem;text-transform:uppercase;margin-bottom:8px">Findings by Category</div>
+        {cat_bars}
+    </div>
+    <div style="background:#161b22;border:1px solid #30363d;border-radius:8px;padding:16px;text-align:center">
+        <div style="color:#8b949e;font-size:0.75rem;text-transform:uppercase;margin-bottom:8px">Compliance</div>
+        {gauge}
+    </div>
+</div>"""
+
     meta = f"Scanned {len(results)} target(s) | {total} finding(s)"
     return _HTML_TEMPLATE.format(
         meta=meta,
-        summary_cards=summary_cards,
+        summary_cards=summary_cards + viz_section,
         targets="\n".join(targets_html),
     )
 
