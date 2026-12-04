@@ -1,0 +1,42 @@
+$ container-scanner scan samples/Dockerfile.insecure samples/deployment.yaml
+
+=== Dockerfile: samples/Dockerfile.insecure ===
+
+  [CRITICAL] DF-003  Secrets in ENV/ARG
+    Line 7: ENV DB_PASSWORD=hunter2
+    Hardcoded password in build directive. Use build secrets or runtime env.
+
+  [HIGH]     DF-001  Running as root
+    No USER directive found. Container runs as root by default.
+
+  [HIGH]     DF-004  Sensitive file copy
+    Line 12: COPY .env /app/.env
+    Copying .env into image bakes secrets into the layer.
+
+  [MEDIUM]   DF-002  Untagged base image
+    Line 1: FROM python:latest
+    Pin a specific version tag for reproducible builds.
+
+  [LOW]      DF-007  Package cache not cleaned
+    Line 5: RUN apt-get install -y curl
+    Add && rm -rf /var/lib/apt/lists/* to reduce image size.
+
+=== Kubernetes: samples/deployment.yaml ===
+
+  [CRITICAL] K8S-001  Privileged container
+    spec.containers[0].securityContext.privileged: true
+    Privileged mode gives full host access. Almost never needed.
+
+  [HIGH]     K8S-003  Dangerous capabilities
+    NET_RAW, SYS_ADMIN added. Drop all and add only what you need.
+
+  [HIGH]     K8S-005  No resource limits
+    No memory/CPU limits set. A single pod can starve the node.
+
+  [MEDIUM]   K8S-004  Writable root filesystem
+    readOnlyRootFilesystem not set. Set to true and mount writable paths explicitly.
+
+--- Summary ---
+  Dockerfile findings:  5 (1 critical, 2 high, 1 medium, 1 low)
+  Kubernetes findings:  4 (1 critical, 2 high, 1 medium)
+  Exit code: 1 (findings at HIGH or above)
