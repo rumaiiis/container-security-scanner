@@ -7,10 +7,14 @@ import sys
 from pathlib import Path
 
 from container_scanner.dockerfile_scanner import scan_dockerfile
+from container_scanner.fixer import fix_dockerfile
 from container_scanner.image_scanner import scan_image
 from container_scanner.k8s_scanner import scan_manifest
+from container_scanner.layer_analysis import analyze_layers, render_layer_svg
 from container_scanner.models import CheckCategory, Finding, ScanResult, Severity
+from container_scanner.policy_gen import export_policies_yaml
 from container_scanner.reporter import render_html, render_text, write_report
+from container_scanner.sbom import generate_sbom
 
 
 def _build_demo_data() -> list[ScanResult]:
@@ -244,6 +248,112 @@ def cmd_image(args: argparse.Namespace) -> None:
     _print_summary(results)
 
 
+def cmd_fix(args: argparse.Namespace) -> None:
+    """Generate a corrected Dockerfile."""
+    path = Path(args.dockerfile)
+    if not path.exists():
+        print(f"File not found: {args.dockerfile}")
+        return
+
+    fixed = fix_dockerfile(str(path))
+    out_path = path.parent / f"{path.name}.fixed"
+    out_path.write_text(fixed)
+    print(f"Fixed Dockerfile written to: {out_path}")
+    print("Review the changes before using in production.")
+
+
+def cmd_sbom(args: argparse.Namespace) -> None:
+    """Generate SBOM from Dockerfile."""
+    path = Path(args.dockerfile)
+    if not path.exists():
+        print(f"File not found: {args.dockerfile}")
+        return
+
+    sbom = generate_sbom(str(path))
+    out_path = path.parent / "sbom.json"
+    out_path.write_text(sbom.to_json())
+    print(f"SBOM (CycloneDX 1.4): {out_path}")
+    print(f"  Base image: {sbom.base_image}")
+    print(f"  Components: {len(sbom.components)}")
+
+    by_type: dict[str, int] = {}
+    for c in sbom.components:
+        by_type[c.pkg_type] = by_type.get(c.pkg_type, 0) + 1
+    for t, count in sorted(by_type.items()):
+        print(f"    {t}: {count}")
+
+
+def cmd_policy(args: argparse.Namespace) -> None:
+    """Generate OPA/Gatekeeper policies from scan findings."""
+    results: list[ScanResult] = []
+
+    for target in args.targets:
+        path = Path(target)
+        if not path.exists():
+            print(f"File not found: {target}")
+            continue
+
+        name = path.name.lower()
+        if name.startswith("dockerfile") or name.endswith(".dockerfile"):
+            result = scan_dockerfile(str(path))
+            results.append(result)
+        elif name.endswith((".yaml", ".yml")):
+            manifest_results = scan_manifest(str(path))
+            results.extend(manifest_results)
+
+    if not results:
+        print("No targets scanned.")
+        return
+
+    yaml_output = export_policies_yaml(results)
+    out_path = Path(args.output) / "policies.yaml" if args.output else Path("policies.yaml")
+    if args.output:
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(yaml_output)
+    print(f"Gatekeeper policies: {out_path}")
+
+    all_findings = [f for r in results for f in r.findings]
+    categories = {f.category.value for f in all_findings}
+    print(f"  Generated policies for: {', '.join(sorted(categories))}")
+
+
+def cmd_layers(args: argparse.Namespace) -> None:
+    """Analyze Dockerfile layers and map findings."""
+    path = Path(args.dockerfile)
+    if not path.exists():
+        print(f"File not found: {args.dockerfile}")
+        return
+
+    result = scan_dockerfile(str(path))
+    analysis = analyze_layers(str(path), result.findings)
+
+    print(f"\nLayer Analysis: {analysis.target}")
+    print(f"  Total layers: {len(analysis.layers)}")
+    print(f"  Clean layers: {analysis.clean_layers}")
+    print(f"  Total findings: {analysis.total_findings}")
+    print()
+
+    for layer in analysis.layers:
+        status = "CLEAN" if not layer.findings else f"{len(layer.findings)} FINDING(S)"
+        inst_display = layer.instruction[:70] + "..." if len(layer.instruction) > 70 else layer.instruction
+        print(f"  Layer {layer.index}: [{status}] {inst_display}")
+        print(f"         Lines {layer.line_start}-{layer.line_end} | Size: {layer.size_estimate}")
+        for f in layer.findings:
+            print(f"         [{f.severity.value}] {f.title}")
+        print()
+
+    if args.output:
+        svg = render_layer_svg(analysis)
+        svg_path = Path(args.output) / "layer-analysis.svg"
+        svg_path.parent.mkdir(parents=True, exist_ok=True)
+        svg_path.write_text(svg)
+        print(f"  Layer visualization: {svg_path}")
+
+    worst = analysis.worst_layer
+    if worst and worst.findings:
+        print(f"  Worst layer: #{worst.index} with {len(worst.findings)} finding(s)")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         prog="container-scanner",
@@ -310,6 +420,32 @@ examples:
         help="Use mock image data (default: true)",
     )
 
+    # fix -- auto-fix Dockerfile
+    fix_parser = subparsers.add_parser(
+        "fix", help="Generate a corrected Dockerfile from scan findings"
+    )
+    fix_parser.add_argument("dockerfile", help="Dockerfile to fix")
+
+    # sbom -- software bill of materials
+    sbom_parser = subparsers.add_parser(
+        "sbom", help="Generate SBOM (CycloneDX) from Dockerfile"
+    )
+    sbom_parser.add_argument("dockerfile", help="Dockerfile to analyze")
+
+    # policy -- generate K8s admission policies
+    policy_parser = subparsers.add_parser(
+        "policy", help="Generate OPA/Gatekeeper policies from scan findings"
+    )
+    policy_parser.add_argument(
+        "targets", nargs="+", help="Dockerfile or YAML manifest paths"
+    )
+
+    # layers -- layer analysis
+    layers_parser = subparsers.add_parser(
+        "layers", help="Analyze Dockerfile layers and map findings to layers"
+    )
+    layers_parser.add_argument("dockerfile", help="Dockerfile to analyze")
+
     args = parser.parse_args()
 
     if args.demo:
@@ -320,7 +456,15 @@ examples:
         return
 
     if args.command:
-        {"scan": cmd_scan, "image": cmd_image}[args.command](args)
+        commands = {
+            "scan": cmd_scan,
+            "image": cmd_image,
+            "fix": cmd_fix,
+            "sbom": cmd_sbom,
+            "policy": cmd_policy,
+            "layers": cmd_layers,
+        }
+        commands[args.command](args)
     else:
         parser.print_help()
 
