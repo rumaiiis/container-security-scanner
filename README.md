@@ -2,6 +2,8 @@
 
 [![CI](https://github.com/rumaiiis/container-security-scanner/actions/workflows/ci.yml/badge.svg)](https://github.com/rumaiiis/container-security-scanner/actions/workflows/ci.yml)
 
+![Python](https://img.shields.io/badge/python-3.9%2B-blue?style=flat-square) ![License](https://img.shields.io/badge/license-MIT-green?style=flat-square)
+
 Catches security misconfigs in Dockerfiles and Kubernetes manifests before they ship. Privileged containers, root users, hardcoded secrets, dangerous capabilities, missing resource limits -- the stuff that keeps getting through code review.
 
 ```bash
