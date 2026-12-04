@@ -58,3 +58,10 @@ Python 3.8+, no external dependencies.
 ## License
 
 MIT
+
+## Docker
+
+```bash
+docker build -t rumaiiis/container-security-scanner .
+docker run --rm rumaiiis/container-security-scanner --help
+```
